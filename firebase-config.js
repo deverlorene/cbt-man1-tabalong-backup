@@ -455,3 +455,49 @@ async function uploadSoalImage(file) {
   const compressed = await compressImageFile(file, 800, 800, 0.72);
   return compressed.dataUrl;
 }
+
+// =========================================================================
+// CBT REKAP HELPER & METADATA SYNC (Anti-ReferenceError)
+// =========================================================================
+window.lastSyncSummary = window.lastSyncSummary || {
+  totalDilewatiIdempoten: 0,
+  totalGagal: 0,
+  syncBatchId: "BATCH_" + Date.now()
+};
+
+window.CbtRekapHelper = window.CbtRekapHelper || {
+  formatTanggalRekap: function(tgl) {
+    if (!tgl) return getTodayStr();
+    return String(tgl).trim();
+  },
+  buildRekapDocId: function(params) {
+    var p = params || {};
+    var t = p.tanggal || getTodayStr();
+    var n = sanitizeId(p.nisn || "siswa");
+    var m = sanitizeId(p.mapel || "mapel");
+    return t + "_" + n + "_" + m;
+  },
+  normalisasiNisnRekap: function(nisn) {
+    return String(nisn || "").trim().replace(/\.0$/, "").replace(/^0+/, "");
+  },
+  normalisasiMapelRekap: function(mapel) {
+    return String(mapel || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[-–—]/g, " ")
+      .replace(/\bkelas\b.*$/i, "")
+      .replace(/[^a-z0-9 ]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  },
+  buildRekapPayload: function(payload, opts) {
+    var p = Object.assign({}, payload);
+    p.version = 1;
+    p.updatedAt = new Date().toISOString();
+    if (opts && opts.isRemedial) {
+      p.isRemedial = true;
+      p.remedialTimestamp = opts.remedialTimestamp || Date.now();
+    }
+    return p;
+  }
+};
