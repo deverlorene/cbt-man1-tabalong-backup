@@ -104,12 +104,29 @@ function sanitizeId(str) {
 }
 
 function normalizeTimeHHMM(timeStr) {
-  const raw = String(timeStr || "").trim();
+  if (!timeStr) return "";
+  if (typeof timeStr === "object" && typeof timeStr.toDate === "function") {
+    const dt = timeStr.toDate();
+    return `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+  }
+  if (Object.prototype.toString.call(timeStr) === "[object Date]" && !isNaN(timeStr.getTime())) {
+    return `${String(timeStr.getHours()).padStart(2, "0")}:${String(timeStr.getMinutes()).padStart(2, "0")}`;
+  }
+  const raw = String(timeStr).trim();
   if (!raw) return "";
-  const parts = raw.split(":");
-  const hh = String(parseInt(parts[0] || "0", 10)).padStart(2, "0");
-  const mm = String(parseInt(parts[1] || "0", 10)).padStart(2, "0");
-  return `${hh}:${mm}`;
+  const m = raw.match(/(\d{1,2}):(\d{2})/);
+  if (m) {
+    const hh = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    if (!isNaN(hh) && !isNaN(mm) && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+    }
+  }
+  const parsedDt = new Date(raw);
+  if (!isNaN(parsedDt.getTime())) {
+    return `${String(parsedDt.getHours()).padStart(2, "0")}:${String(parsedDt.getMinutes()).padStart(2, "0")}`;
+  }
+  return "";
 }
 
 function parseJadwalDateTime(tanggalStr, jamStr, isEnd) {
