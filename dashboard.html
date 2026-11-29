@@ -738,8 +738,14 @@
         if (pageRuangEl && !pageRuangEl.classList.contains("hidden")) {
           await muatDataRuangUjian(true);
         }
-        await catatAktivitasAdmin("Menyinkronkan & menggabungkan " + total + " dokumen dari server cadangan ke server utama");
-        alert("Sinkronisasi selesai! Sebanyak " + total + " dokumen berhasil digabungkan ke server utama.");
+        var syncSummary = (typeof window !== "undefined" && window.lastSyncSummary) ? window.lastSyncSummary : null;
+        var infoTambahanSync = syncSummary
+          ? (" | Dilewati (sudah terbaru/idempoten): " + (syncSummary.totalDilewatiIdempoten || 0) +
+             " | Gagal: " + (syncSummary.totalGagal || 0) +
+             " | Batch: " + (syncSummary.syncBatchId || "-"))
+          : "";
+        await catatAktivitasAdmin("Menyinkronkan & menggabungkan " + total + " dokumen dari server cadangan ke server utama" + infoTambahanSync);
+        alert("Sinkronisasi selesai! Sebanyak " + total + " dokumen berhasil digabungkan ke server utama." + infoTambahanSync);
         if (currentUser && currentUser.role === "admin") {
           await refreshAdminStats(true);
         }
@@ -1724,9 +1730,13 @@
       var mapUnik = new Map();
       function masuk(item) {
         if (!item) return;
-        var nisnKey = normNisnStr(item.nisn);
+        var nisnKey = (typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.normalisasiNisnRekap)
+          ? CbtRekapHelper.normalisasiNisnRekap(item.nisn)
+          : normNisnStr(item.nisn);
         var namaKey = String(item.nama || "").trim().toLowerCase().replace(/\s+/g, " ");
-        var mapelKey = String(item.mapel || "").trim().toLowerCase().replace(/[-–—]/g, " ").replace(/\bkelas\b.*$/i, "").replace(/\s+/g, " ").trim();
+        var mapelKey = (typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.normalisasiMapelRekap)
+          ? CbtRekapHelper.normalisasiMapelRekap(String(item.mapel || "").replace(/\bkelas\b.*$/i, ""))
+          : String(item.mapel || "").trim().toLowerCase().replace(/[-–—]/g, " ").replace(/\bkelas\b.*$/i, "").replace(/\s+/g, " ").trim();
         var idUtama = nisnKey ? ("NISN:" + nisnKey) : ("NAMA:" + namaKey + "|DOC:" + String(item._docId || ""));
         if (!nisnKey && !namaKey && !mapelKey) return;
         var k = idUtama + "|" + mapelKey;
@@ -1836,27 +1846,35 @@
         memCache.hasil = gabungan;
         dataHasilUjianGlobal = gabungan;
 
-        // Kirim otomatis rekap dari Firebase 1 & 2 ke Spreadsheet V2 (dibatasi per sesi cache agar hemat)
+        // Kirim seluruh rekap unik dari Firebase 1 & 2 ke Spreadsheet V2 agar tidak ada nilai yang tercecer
         if (typeof kirimRekapKeSpreadsheetV2 === "function" && gabungan.length > 0) {
           var syncKeySpV2 = "CBT_SPV2_SYNCED_" + safeTodayStr() + "_" + gabungan.length;
           if (!sessionStorage.getItem(syncKeySpV2)) {
             sessionStorage.setItem(syncKeySpV2, "1");
-            for (var k = 0; k < Math.min(gabungan.length, 100); k++) {
+            for (var k = 0; k < gabungan.length; k++) {
               var rec = gabungan[k];
+              var spTanggal1 = (typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.formatTanggalRekap)
+                ? CbtRekapHelper.formatTanggalRekap(rec.tanggal || safeTodayStr())
+                : (rec.tanggal || safeTodayStr());
+              var spRekapId1 = rec._docId || "";
+              if (!spRekapId1 && typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.buildRekapDocId && rec.nisn && rec.mapel) {
+                try { spRekapId1 = CbtRekapHelper.buildRekapDocId({ tanggal: spTanggal1, nisn: rec.nisn, mapel: rec.mapel }); } catch (eId1) {}
+              }
               kirimRekapKeSpreadsheetV2({
                 tipe: "rekap_nilai",
+                rekapId: spRekapId1,
                 source: "dashboard_sync_v2",
                 serverAsal: rec.serverAsal || "gabung",
                 waktuSelesai: rec.waktuSort || new Date().toISOString(),
                 waktuView: rec.waktu || "-",
-                tanggal: rec.tanggal || safeTodayStr(),
+                tanggal: spTanggal1,
                 nisn: rec.nisn || "",
                 noPeserta: rec.noPeserta || "",
                 nama: rec.nama || "-",
                 kelas: rec.kelas || "-",
                 angkatan: rec.angkatan || "",
                 mapel: rec.mapel || "-",
-                nilaiAkhir: rec.nilai !== undefined ? rec.nilai : 0,
+                nilaiAkhir: (rec.nilai !== undefined && rec.nilai !== null && rec.nilai !== "") ? rec.nilai : 0,
                 jumlahPelanggaran: rec.jumlahPelanggaran || 0,
                 status: rec.status || "Selesai"
               }).catch(function() {});
@@ -1895,13 +1913,21 @@
       var suksesCount = 0;
       for (var i = 0; i < dataHasilUjianGlobal.length; i++) {
         var rec = dataHasilUjianGlobal[i];
+        var spTanggal2 = (typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.formatTanggalRekap)
+          ? CbtRekapHelper.formatTanggalRekap(rec.tanggal || safeTodayStr())
+          : (rec.tanggal || safeTodayStr());
+        var spRekapId2 = rec._docId || "";
+        if (!spRekapId2 && typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.buildRekapDocId && rec.nisn && rec.mapel) {
+          try { spRekapId2 = CbtRekapHelper.buildRekapDocId({ tanggal: spTanggal2, nisn: rec.nisn, mapel: rec.mapel }); } catch (eId2) {}
+        }
         var ok = await kirimRekapKeSpreadsheetV2({
           tipe: "rekap_nilai",
+          rekapId: spRekapId2,
           source: "manual_push_v2",
           serverAsal: rec.serverAsal || "gabung",
           waktuSelesai: rec.waktuSort || new Date().toISOString(),
           waktuView: rec.waktu || "-",
-          tanggal: rec.tanggal || safeTodayStr(),
+          tanggal: spTanggal2,
           nisn: rec.nisn || "",
           noPeserta: rec.noPeserta || "",
           nama: rec.nama || "-",
@@ -2898,8 +2924,13 @@
             else if (jDate < now) statusWarna = "hijau";
           }
         }
+        var jamMulaiBersih = formatJamAman_(j.jamMulai);
+        var jamSelesaiBersih = formatJamAman_(j.jamSelesai);
+        var jamRentangTampil = (jamMulaiBersih && jamSelesaiBersih)
+          ? (jamMulaiBersih + " - " + jamSelesaiBersih)
+          : (jamMulaiBersih || jamSelesaiBersih || "Belum Diatur");
         var rowColor = statusWarna === "kuning" ? "bg-yellow-50 hover:bg-yellow-100" : (statusWarna === "hijau" ? "bg-emerald-50 hover:bg-emerald-100" : "bg-white hover:bg-slate-50");
-        tb.innerHTML += `<tr class="${rowColor} border-b border-slate-200"><td class="px-4 py-3 font-medium">${escapeAttr(tglView)}<br><span class="text-xs text-slate-500">${escapeAttr(j.jamMulai || "")} - ${escapeAttr(j.jamSelesai || "")}</span></td><td class="px-4 py-3 font-bold">${escapeAttr(j.mapel || "")}</td><td class="px-4 py-3">${escapeAttr(j.kelas || "")}</td><td class="px-4 py-3 font-mono font-bold text-purple-600">${escapeAttr(j.token || "")}</td><td class="px-4 py-3 text-center"><button onclick="bukaEditorSoalPaket('${escapeAttr(j.formId || "")}', '${escapeAttr(j.mapel || "")}', '${escapeAttr(j.linkForm || "")}')" class="text-emerald-600 hover:text-emerald-800 px-2" title="Edit Soal, Foto & Word"><i class="fas fa-file-alt"></i></button><button onclick="bukaModalEditJadwal('${escapeAttr(docId)}', '${escapeAttr(j.tanggal || "")}', '${escapeAttr(j.jamMulai || "")}', '${escapeAttr(j.jamSelesai || "")}', '${escapeAttr(j.mapel || "")}', '${escapeAttr(j.token || "")}', '${escapeAttr(j.kelas || "")}', '${escapeAttr(j.status || "Aktif")}', '${escapeAttr(j.linkForm || "")}')" class="text-blue-500 hover:text-blue-700 px-2" title="Edit Jadwal"><i class="fas fa-edit"></i></button><button onclick="hapusJadwal('${escapeAttr(docId)}', '${escapeAttr(j.mapel || "")}')" class="text-red-500 hover:text-red-700 px-2" title="Hapus Jadwal"><i class="fas fa-trash"></i></button></td></tr>`;
+        tb.innerHTML += `<tr class="${rowColor} border-b border-slate-200"><td class="px-4 py-3 font-medium">${escapeAttr(tglView)}<br><span class="text-xs text-slate-600 font-semibold">${escapeAttr(jamRentangTampil)}</span></td><td class="px-4 py-3 font-bold">${escapeAttr(j.mapel || "")}</td><td class="px-4 py-3">${escapeAttr(j.kelas || "")}</td><td class="px-4 py-3 font-mono font-bold text-purple-600">${escapeAttr(j.token || "")}</td><td class="px-4 py-3 text-center"><button onclick="bukaEditorSoalPaket('${escapeAttr(j.formId || "")}', '${escapeAttr(j.mapel || "")}', '${escapeAttr(j.linkForm || "")}')" class="text-emerald-600 hover:text-emerald-800 px-2" title="Edit Soal, Foto & Word"><i class="fas fa-file-alt"></i></button><button onclick="bukaModalEditJadwal('${escapeAttr(docId)}', '${escapeAttr(j.tanggal || "")}', '${escapeAttr(j.jamMulai || "")}', '${escapeAttr(j.jamSelesai || "")}', '${escapeAttr(j.mapel || "")}', '${escapeAttr(j.token || "")}', '${escapeAttr(j.kelas || "")}', '${escapeAttr(j.status || "Aktif")}', '${escapeAttr(j.linkForm || "")}')" class="text-blue-500 hover:text-blue-700 px-2" title="Edit Jadwal"><i class="fas fa-edit"></i></button><button onclick="hapusJadwal('${escapeAttr(docId)}', '${escapeAttr(j.mapel || "")}')" class="text-red-500 hover:text-red-700 px-2" title="Hapus Jadwal"><i class="fas fa-trash"></i></button></td></tr>`;
       });
     }
 
@@ -2915,8 +2946,8 @@
       editState = { mode: true, type: "jadwal", id1: docId, id2: mp };
       document.getElementById("title-jadwal").innerText = "Edit Jadwal";
       document.getElementById("in-jadwal-tgl").value = tg;
-      document.getElementById("in-jadwal-mulai").value = jm;
-      document.getElementById("in-jadwal-selesai").value = js;
+      document.getElementById("in-jadwal-mulai").value = formatJamAman_(jm);
+      document.getElementById("in-jadwal-selesai").value = formatJamAman_(js);
       document.getElementById("in-jadwal-mapel").value = mp;
       document.getElementById("in-jadwal-token").value = tk;
       document.getElementById("in-jadwal-kelas").value = kl;
