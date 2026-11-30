@@ -1893,60 +1893,151 @@
     }
 
     async function kirimSemuaRekapKeSpreadsheetV2() {
-      if (!Array.isArray(dataHasilUjianGlobal) || dataHasilUjianGlobal.length === 0) {
-        await loadHasilUjianAdmin(true);
-      }
-      if (!dataHasilUjianGlobal || dataHasilUjianGlobal.length === 0) {
-        alert("Tidak ada data rekap untuk dikirim ke Spreadsheet V2.");
-        return;
-      }
-      if (typeof kirimRekapKeSpreadsheetV2 !== "function") {
-        alert("Fungsi kirimRekapKeSpreadsheetV2 belum tersedia.");
-        return;
-      }
       var btn = document.getElementById("btn-push-spv2");
-      var orig = btn ? btn.innerHTML : "";
-      if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Mengirim...';
-      }
-      var suksesCount = 0;
-      for (var i = 0; i < dataHasilUjianGlobal.length; i++) {
-        var rec = dataHasilUjianGlobal[i];
-        var spTanggal2 = (typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.formatTanggalRekap)
-          ? CbtRekapHelper.formatTanggalRekap(rec.tanggal || safeTodayStr())
-          : (rec.tanggal || safeTodayStr());
-        var spRekapId2 = rec._docId || "";
-        if (!spRekapId2 && typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.buildRekapDocId && rec.nisn && rec.mapel) {
-          try { spRekapId2 = CbtRekapHelper.buildRekapDocId({ tanggal: spTanggal2, nisn: rec.nisn, mapel: rec.mapel }); } catch (eId2) {}
-        }
-        var ok = await kirimRekapKeSpreadsheetV2({
-          tipe: "rekap_nilai",
-          rekapId: spRekapId2,
-          source: "manual_push_v2",
-          serverAsal: rec.serverAsal || "gabung",
-          waktuSelesai: rec.waktuSort || new Date().toISOString(),
-          waktuView: rec.waktu || "-",
-          tanggal: spTanggal2,
-          nisn: rec.nisn || "",
-          noPeserta: rec.noPeserta || "",
-          nama: rec.nama || "-",
-          kelas: rec.kelas || "-",
-          angkatan: rec.angkatan || "",
-          mapel: rec.mapel || "-",
-          nilaiAkhir: rec.nilai !== undefined ? rec.nilai : 0,
-          jumlahPelanggaran: rec.jumlahPelanggaran || 0,
-          status: rec.status || "Selesai"
-        });
-        if (ok) suksesCount++;
-      }
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = orig;
-      }
-      alert("Proses pengiriman ke Spreadsheet V2 selesai (" + suksesCount + " data diproses).");
-    }
+      var orig = btn ? btn.innerHTML : '<i class="fas fa-table mr-1"></i> Push ke Spreadsheet V2';
 
+      try {
+        var tb = document.getElementById("tb-hasil-ujian-admin");
+        var visibleRowsData = [];
+
+        if (tb) {
+          Array.from(tb.rows).forEach(function(tr) {
+            if (tr.style.display === "none" || tr.cells.length < 6) return;
+            var txt0 = (tr.cells[0].innerText || "").trim();
+            if (!txt0 || txt0.toLowerCase().indexOf("memuat") !== -1 || txt0.toLowerCase().indexOf("tidak ada") !== -1) return;
+
+            var namaParts = (tr.cells[1].innerText || "").split("\n");
+            var namaVal = (namaParts[0] || "-").trim();
+            var nisnVal = (namaParts[1] || "").trim();
+            var kelasVal = (tr.cells[2].innerText || "-").trim();
+            var mapelVal = (tr.cells[3].innerText || "-").trim();
+            var nilaiText = (tr.cells[4].innerText || "").trim();
+            var nilaiNum = (nilaiText !== "" && nilaiText !== "-" && !isNaN(Number(nilaiText))) ? Number(nilaiText) : 0;
+            var statusVal = (tr.cells[5].innerText || "Selesai").trim();
+
+            visibleRowsData.push({
+              tipe: "rekap_nilai",
+              source: "dashboard_tampilan_aktif",
+              serverAsal: "dashboard_view",
+              waktuSelesai: new Date().toISOString(),
+              waktuView: txt0,
+              tanggal: safeTodayStr(),
+              nisn: nisnVal,
+              noPeserta: "",
+              nama: namaVal,
+              kelas: kelasVal,
+              angkatan: kelasVal.split(" ")[0] || "",
+              mapel: mapelVal,
+              nilaiAkhir: nilaiNum,
+              jumlahPelanggaran: 0,
+              status: statusVal
+            });
+          });
+        }
+
+        if (visibleRowsData.length === 0) {
+          if (!Array.isArray(dataHasilUjianGlobal) || dataHasilUjianGlobal.length === 0) {
+            if (btn) {
+              btn.disabled = true;
+              btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Memuat data...';
+            }
+            await loadHasilUjianAdmin(true);
+          }
+
+          var fKelasEl = document.getElementById("filter-kelas");
+          var fMapelEl = document.getElementById("filter-mapel");
+          var qHasilEl = document.getElementById("search-hasil");
+          var fKelas = fKelasEl ? fKelasEl.value : "Semua";
+          var fMapel = fMapelEl ? fMapelEl.value : "Semua";
+          var qHasil = qHasilEl ? qHasilEl.value.trim().toLowerCase() : "";
+
+          var sourceArr = dataHasilUjianGlobal || [];
+          if ((fKelas && fKelas !== "Semua") || (fMapel && fMapel !== "Semua") || qHasil) {
+            sourceArr = sourceArr.filter(function(item) {
+              var okK = !fKelas || fKelas === "Semua" || String(item.kelas || "").trim().toLowerCase() === fKelas.trim().toLowerCase();
+              var okM = !fMapel || fMapel === "Semua" || String(item.mapel || "").trim().toLowerCase().indexOf(fMapel.trim().toLowerCase()) !== -1;
+              var okQ = !qHasil || (String(item.nama || "") + " " + String(item.nisn || "") + " " + String(item.mapel || "")).toLowerCase().indexOf(qHasil) !== -1;
+              return okK && okM && okQ;
+            });
+          }
+
+          visibleRowsData = sourceArr.map(function(rec) {
+            return {
+              tipe: "rekap_nilai",
+              source: "dashboard_tampilan_aktif",
+              serverAsal: rec.serverAsal || "gabung",
+              waktuSelesai: rec.waktuSort || new Date().toISOString(),
+              waktuView: rec.waktu || "-",
+              tanggal: rec.tanggal || safeTodayStr(),
+              nisn: rec.nisn || "",
+              noPeserta: rec.noPeserta || "",
+              nama: rec.nama || "-",
+              kelas: rec.kelas || "-",
+              angkatan: rec.angkatan || "",
+              mapel: rec.mapel || "-",
+              nilaiAkhir: (rec.nilai !== undefined && rec.nilai !== null && rec.nilai !== "") ? Number(rec.nilai) : 0,
+              jumlahPelanggaran: rec.jumlahPelanggaran || 0,
+              status: rec.status || "Selesai"
+            };
+          });
+        }
+
+        if (!visibleRowsData || visibleRowsData.length === 0) {
+          alert("Tidak ada data yang sedang tampil untuk dikirim ke Spreadsheet V2.");
+          return;
+        }
+
+        var endpoint = (typeof URL_SPREADSHEET_V2 !== "undefined" && URL_SPREADSHEET_V2)
+          ? URL_SPREADSHEET_V2
+          : URL_WEB_APP_BACKUP;
+
+        if (!endpoint || endpoint.indexOf("https://") !== 0) {
+          alert("URL Web App Spreadsheet V2 belum dikonfigurasi.");
+          return;
+        }
+
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> 0/' + visibleRowsData.length;
+        }
+
+        var terkirimCount = 0;
+        var batchSize = 15;
+
+        for (var i = 0; i < visibleRowsData.length; i += batchSize) {
+          var slice = visibleRowsData.slice(i, i + batchSize);
+          var jobs = slice.map(function(payloadItem) {
+            var enriched = Object.assign({}, payloadItem, {
+              spreadsheetTarget: "v2",
+              dikirimPada: new Date().toISOString()
+            });
+            return fetch(endpoint, {
+              method: "POST",
+              mode: "no-cors",
+              headers: { "Content-Type": "text/plain;charset=utf-8" },
+              body: JSON.stringify(enriched)
+            }).then(function() {
+              terkirimCount++;
+            }).catch(function() {});
+          });
+
+          await Promise.all(jobs);
+          if (btn) {
+            var doneNow = Math.min(visibleRowsData.length, i + slice.length);
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> ' + doneNow + '/' + visibleRowsData.length;
+          }
+        }
+
+        alert("Selesai mengirim " + terkirimCount + " dari " + visibleRowsData.length + " data yang tampil di dashboard ke Spreadsheet V2.");
+      } catch (err) {
+        alert("Gagal mengirim data ke Spreadsheet V2: " + (err && err.message ? err.message : err));
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      }
+    }
     async function muatHasilPerMapelTerpilih() {
       var fMapel = document.getElementById("filter-mapel").value;
       if (fMapel && fMapel !== "Semua") {
