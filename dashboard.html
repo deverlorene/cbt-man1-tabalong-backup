@@ -571,6 +571,7 @@
     var PAGE_SIZE_TABEL = 50;
     var currentPageHasil = 1;
     var currentPageRuang = 1;
+    var isPushingSpV2 = false;
 
     var editorSoalState = {
       formId: "",
@@ -1289,8 +1290,6 @@
           });
         }
 
-        // Muat ulang rekap_nilai terbaru dari activeDb & dbBackup agar siswa yang sudah selesai (seperti Akbar) selalu terdeteksi
-
         var promisesRekapRuang = [activeDb.collection("rekap_nilai").limit(800).get()];
         if (typeof dbBackup !== "undefined" && dbBackup) {
           promisesRekapRuang.push(dbBackup.collection("rekap_nilai").limit(500).get());
@@ -1761,6 +1760,76 @@
       return Array.from(mapUnik.values());
     }
 
+    async function kirimBatchRekapKeSpreadsheetV2_(items, options) {
+      var list = Array.isArray(items) ? items.filter(Boolean) : [];
+      if (list.length === 0) return 0;
+
+      var endpoint = (typeof URL_SPREADSHEET_V2 !== "undefined" && URL_SPREADSHEET_V2)
+        ? URL_SPREADSHEET_V2
+        : URL_WEB_APP_BACKUP;
+      if (!endpoint || endpoint.indexOf("https://") !== 0) return 0;
+
+      var opts = options || {};
+      var batchSize = opts.batchSize || 150;
+      var sourceTag = opts.source || "dashboard_batch_v2";
+      var terkirim = 0;
+
+      for (var i = 0; i < list.length; i += batchSize) {
+        var slice = list.slice(i, i + batchSize).map(function(rec) {
+          var spTanggal = (typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.formatTanggalRekap)
+            ? CbtRekapHelper.formatTanggalRekap(rec.tanggal || safeTodayStr())
+            : (rec.tanggal || safeTodayStr());
+          var spRekapId = rec.rekapId || rec._docId || "";
+          if (!spRekapId && typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.buildRekapDocId && rec.nisn && rec.mapel) {
+            try { spRekapId = CbtRekapHelper.buildRekapDocId({ tanggal: spTanggal, nisn: rec.nisn, mapel: rec.mapel }); } catch (eId) {}
+          }
+          var nilaiRaw = (rec.nilaiAkhir !== undefined && rec.nilaiAkhir !== null && rec.nilaiAkhir !== "")
+            ? rec.nilaiAkhir
+            : ((rec.nilai !== undefined && rec.nilai !== null && rec.nilai !== "") ? rec.nilai : 0);
+
+          return {
+            tipe: "rekap_nilai",
+            rekapId: spRekapId,
+            source: rec.source || sourceTag,
+            serverAsal: rec.serverAsal || "gabung",
+            waktuSelesai: rec.waktuSelesai || rec.waktuSort || new Date().toISOString(),
+            waktuView: rec.waktuView || rec.waktu || "-",
+            tanggal: spTanggal,
+            nisn: rec.nisn || "",
+            noPeserta: rec.noPeserta || "",
+            nama: rec.nama || "-",
+            kelas: rec.kelas || "-",
+            angkatan: rec.angkatan || (String(rec.kelas || "").split(" ")[0] || ""),
+            mapel: rec.mapel || "-",
+            nilaiAkhir: isNaN(Number(nilaiRaw)) ? 0 : Number(nilaiRaw),
+            jumlahPelanggaran: rec.jumlahPelanggaran || 0,
+            status: rec.status || "Selesai",
+            spreadsheetTarget: "v2",
+            dikirimPada: new Date().toISOString()
+          };
+        });
+
+        await fetch(endpoint, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            tipe: "rekap_nilai_batch",
+            spreadsheetTarget: "v2",
+            serverAsal: sourceTag,
+            items: slice
+          })
+        });
+
+        terkirim += slice.length;
+        if (typeof opts.onProgress === "function") {
+          opts.onProgress(terkirim, list.length);
+        }
+      }
+
+      return terkirim;
+    }
+
     async function loadHasilUjianAdmin(forceRefresh) {
       var tb = document.getElementById("tb-hasil-ujian-admin");
       var infoSumber = document.getElementById("info-hasil-sumber");
@@ -1846,40 +1915,14 @@
         memCache.hasil = gabungan;
         dataHasilUjianGlobal = gabungan;
 
-        // Kirim seluruh rekap unik dari Firebase 1 & 2 ke Spreadsheet V2 agar tidak ada nilai yang tercecer
-        if (typeof kirimRekapKeSpreadsheetV2 === "function" && gabungan.length > 0) {
-          var syncKeySpV2 = "CBT_SPV2_SYNCED_" + safeTodayStr() + "_" + gabungan.length;
-          if (!sessionStorage.getItem(syncKeySpV2)) {
-            sessionStorage.setItem(syncKeySpV2, "1");
-            for (var k = 0; k < gabungan.length; k++) {
-              var rec = gabungan[k];
-              var spTanggal1 = (typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.formatTanggalRekap)
-                ? CbtRekapHelper.formatTanggalRekap(rec.tanggal || safeTodayStr())
-                : (rec.tanggal || safeTodayStr());
-              var spRekapId1 = rec._docId || "";
-              if (!spRekapId1 && typeof CbtRekapHelper !== "undefined" && CbtRekapHelper.buildRekapDocId && rec.nisn && rec.mapel) {
-                try { spRekapId1 = CbtRekapHelper.buildRekapDocId({ tanggal: spTanggal1, nisn: rec.nisn, mapel: rec.mapel }); } catch (eId1) {}
-              }
-              kirimRekapKeSpreadsheetV2({
-                tipe: "rekap_nilai",
-                rekapId: spRekapId1,
-                source: "dashboard_sync_v2",
-                serverAsal: rec.serverAsal || "gabung",
-                waktuSelesai: rec.waktuSort || new Date().toISOString(),
-                waktuView: rec.waktu || "-",
-                tanggal: spTanggal1,
-                nisn: rec.nisn || "",
-                noPeserta: rec.noPeserta || "",
-                nama: rec.nama || "-",
-                kelas: rec.kelas || "-",
-                angkatan: rec.angkatan || "",
-                mapel: rec.mapel || "-",
-                nilaiAkhir: (rec.nilai !== undefined && rec.nilai !== null && rec.nilai !== "") ? rec.nilai : 0,
-                jumlahPelanggaran: rec.jumlahPelanggaran || 0,
-                status: rec.status || "Selesai"
-              }).catch(function() {});
-            }
-          }
+        // Sinkronisasi batch ke Spreadsheet V2 (hanya sekali per sesi browser & tidak tabrakan dengan klik manual)
+        var syncKeySpV2 = "CBT_SPV2_SYNCED_" + safeTodayStr() + "_" + gabungan.length;
+        if (gabungan.length > 0 && !isPushingSpV2 && !sessionStorage.getItem(syncKeySpV2)) {
+          sessionStorage.setItem(syncKeySpV2, "1");
+          kirimBatchRekapKeSpreadsheetV2_(gabungan, {
+            batchSize: 150,
+            source: "dashboard_sync_v2_batch"
+          }).catch(function() {});
         }
 
         if (infoSumber) {
@@ -1893,8 +1936,10 @@
     }
 
     async function kirimSemuaRekapKeSpreadsheetV2() {
+      if (isPushingSpV2) return;
       var btn = document.getElementById("btn-push-spv2");
       var orig = btn ? btn.innerHTML : '<i class="fas fa-table mr-1"></i> Push ke Spreadsheet V2';
+      isPushingSpV2 = true;
 
       try {
         var tb = document.getElementById("tb-hasil-ujian-admin");
@@ -1961,25 +2006,7 @@
             });
           }
 
-          visibleRowsData = sourceArr.map(function(rec) {
-            return {
-              tipe: "rekap_nilai",
-              source: "dashboard_tampilan_aktif",
-              serverAsal: rec.serverAsal || "gabung",
-              waktuSelesai: rec.waktuSort || new Date().toISOString(),
-              waktuView: rec.waktu || "-",
-              tanggal: rec.tanggal || safeTodayStr(),
-              nisn: rec.nisn || "",
-              noPeserta: rec.noPeserta || "",
-              nama: rec.nama || "-",
-              kelas: rec.kelas || "-",
-              angkatan: rec.angkatan || "",
-              mapel: rec.mapel || "-",
-              nilaiAkhir: (rec.nilai !== undefined && rec.nilai !== null && rec.nilai !== "") ? Number(rec.nilai) : 0,
-              jumlahPelanggaran: rec.jumlahPelanggaran || 0,
-              status: rec.status || "Selesai"
-            };
-          });
+          visibleRowsData = sourceArr;
         }
 
         if (!visibleRowsData || visibleRowsData.length === 0) {
@@ -2001,43 +2028,28 @@
           btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> 0/' + visibleRowsData.length;
         }
 
-        var terkirimCount = 0;
-        var batchSize = 15;
-
-        for (var i = 0; i < visibleRowsData.length; i += batchSize) {
-          var slice = visibleRowsData.slice(i, i + batchSize);
-          var jobs = slice.map(function(payloadItem) {
-            var enriched = Object.assign({}, payloadItem, {
-              spreadsheetTarget: "v2",
-              dikirimPada: new Date().toISOString()
-            });
-            return fetch(endpoint, {
-              method: "POST",
-              mode: "no-cors",
-              headers: { "Content-Type": "text/plain;charset=utf-8" },
-              body: JSON.stringify(enriched)
-            }).then(function() {
-              terkirimCount++;
-            }).catch(function() {});
-          });
-
-          await Promise.all(jobs);
-          if (btn) {
-            var doneNow = Math.min(visibleRowsData.length, i + slice.length);
-            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> ' + doneNow + '/' + visibleRowsData.length;
+        var terkirimCount = await kirimBatchRekapKeSpreadsheetV2_(visibleRowsData, {
+          batchSize: 150,
+          source: "dashboard_tampilan_aktif_batch",
+          onProgress: function(doneNow, totalLen) {
+            if (btn) {
+              btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> ' + doneNow + '/' + totalLen;
+            }
           }
-        }
+        });
 
-        alert("Selesai mengirim " + terkirimCount + " dari " + visibleRowsData.length + " data yang tampil di dashboard ke Spreadsheet V2.");
+        alert("Selesai mengirim " + terkirimCount + " data dalam mode batch ke Spreadsheet V2.");
       } catch (err) {
         alert("Gagal mengirim data ke Spreadsheet V2: " + (err && err.message ? err.message : err));
       } finally {
+        isPushingSpV2 = false;
         if (btn) {
           btn.disabled = false;
           btn.innerHTML = orig;
         }
       }
     }
+
     async function muatHasilPerMapelTerpilih() {
       var fMapel = document.getElementById("filter-mapel").value;
       if (fMapel && fMapel !== "Semua") {
