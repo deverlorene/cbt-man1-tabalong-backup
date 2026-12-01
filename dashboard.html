@@ -550,6 +550,9 @@
         <span id="status-simpan-soal" class="text-xs text-slate-500 font-semibold">Perubahan disimpan langsung ke koleksi bank_soal Firestore.</span>
         <div class="flex gap-2">
           <button type="button" onclick="tutupModal('modal-edit-soal')" class="px-4 py-2 border rounded-lg font-semibold text-slate-600 text-sm">Tutup</button>
+          <button type="button" id="btn-regrade-soal" onclick="hitungUlangNilaiDariKunciBaru(editorSoalState.formId, editorSoalState.mapel)" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-sm shadow-sm" title="Hitung ulang nilai siswa yang sudah submit menggunakan kunci terbaru">
+            <i class="fas fa-calculator mr-1"></i> Hitung Ulang Nilai Siswa
+          </button>
           <button type="button" id="btn-simpan-bank-soal" onclick="simpanPerubahanBankSoal()" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-sm shadow-sm">
             <i class="fas fa-save mr-1"></i> Simpan Semua Perubahan Soal
           </button>
@@ -2876,6 +2879,186 @@
       } finally {
         btn.disabled = false;
         btn.innerHTML = '<i class="fas fa-save mr-1"></i> Simpan Semua Perubahan Soal';
+      }
+    }
+
+    async function hitungUlangNilaiDariKunciBaru(formId, mapelTarget) {
+      var cleanFormId = ekstrakFormIdDariLink(formId || "");
+      if (!cleanFormId) {
+        alert("Form ID paket soal tidak valid.");
+        return;
+      }
+
+      if (!confirm(
+        "Hitung ulang nilai semua siswa pada mapel \"" + mapelTarget + "\" berdasarkan kunci jawaban terbaru?\n\n" +
+        "Pastikan Anda sudah menekan 'Simpan Semua Perubahan Soal' terlebih dahulu. Proses ini akan memperbarui nilaiAkhir di Firestore (server utama & cadangan) serta Spreadsheet V2."
+      )) {
+        return;
+      }
+
+      var btn = document.getElementById("btn-regrade-soal");
+      var stEl = document.getElementById("status-simpan-soal");
+      var origHtml = btn ? btn.innerHTML : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Menghitung Ulang...';
+      }
+      if (stEl) stEl.innerText = "Mengambil kunci jawaban terbaru dari bank_soal...";
+
+      try {
+        var activeBankDb = db;
+        var metaUtama = await db.collection("bank_soal").doc(cleanFormId).get();
+        var metaCadangan = (typeof dbBackup !== "undefined" && dbBackup)
+          ? await dbBackup.collection("bank_soal").doc(cleanFormId).get()
+          : { exists: false, data: function() { return null; } };
+
+        if (metaUtama.exists && metaCadangan.exists) {
+          if (skorWaktuUpdateJadwal(metaCadangan.data() || {}) > skorWaktuUpdateJadwal(metaUtama.data() || {})) {
+            activeBankDb = dbBackup;
+          }
+        } else if (!metaUtama.exists && metaCadangan.exists) {
+          activeBankDb = dbBackup;
+        }
+
+        var chunksSnap = await activeBankDb
+          .collection("bank_soal")
+          .doc(cleanFormId)
+          .collection("chunks")
+          .orderBy("chunkIndex")
+          .get();
+
+        var soalList = [];
+        chunksSnap.forEach(function(doc) {
+          var arr = JSON.parse(doc.data().itemsJson || "[]");
+          if (Array.isArray(arr)) soalList = soalList.concat(arr);
+        });
+
+        if (soalList.length === 0) {
+          alert("Butir soal di bank_soal kosong. Tidak ada kunci jawaban yang dapat digunakan.");
+          return;
+        }
+
+        var jumlahSoal = soalList.length;
+
+        function hitungSkorBaru(jawabanRaw) {
+          if (!jawabanRaw || typeof jawabanRaw !== "object") return null;
+          var benar = 0;
+          for (var i = 0; i < soalList.length; i++) {
+            var jwb = jawabanRaw[i] !== undefined ? jawabanRaw[i] : jawabanRaw[String(i)];
+            var kunci = soalList[i] && soalList[i].kunci ? String(soalList[i].kunci).trim().toUpperCase() : "";
+            if (jwb && kunci && String(jwb).trim().toUpperCase() === kunci) {
+              benar++;
+            }
+          }
+          return Math.round((benar / jumlahSoal) * 100);
+        }
+
+        function normMapel(m) {
+          return String(m || "")
+            .trim()
+            .toLowerCase()
+            .replace(/[-–—]/g, " ")
+            .replace(/\s+/g, " ");
+        }
+        var targetMapelNorm = normMapel(mapelTarget);
+
+        var daftarServer = [{ name: "utama", instance: db }];
+        if (typeof dbBackup !== "undefined" && dbBackup) {
+          daftarServer.push({ name: "cadangan", instance: dbBackup });
+        }
+
+        var totalDiperbarui = 0;
+        var totalDilewatiTanpaRaw = 0;
+        var payloadUntukSpreadsheet = [];
+        var sudahMasukSpreadsheet = {};
+
+        for (var s = 0; s < daftarServer.length; s++) {
+          var srv = daftarServer[s];
+          var rekapSnap = await srv.instance.collection("rekap_nilai").get();
+          var batch = srv.instance.batch();
+          var opsInBatch = 0;
+
+          for (var dIdx = 0; dIdx < rekapSnap.docs.length; dIdx++) {
+            var doc = rekapSnap.docs[dIdx];
+            var data = doc.data() || {};
+
+            if (normMapel(data.mapel) !== targetMapelNorm) continue;
+
+            if (!data.jawabanRaw || typeof data.jawabanRaw !== "object") {
+              totalDilewatiTanpaRaw++;
+              continue;
+            }
+
+            var nilaiBaru = hitungSkorBaru(data.jawabanRaw);
+            if (nilaiBaru === null) continue;
+
+            var nilaiLama = Number(data.nilaiAkhir);
+            var waktuUpdate = new Date().toISOString();
+
+            batch.update(doc.ref, {
+              nilaiAkhir: nilaiBaru,
+              nilaiSebelumRegrade: isNaN(nilaiLama) ? null : nilaiLama,
+              regradedAt: waktuUpdate,
+              regradedBy: currentUser ? currentUser.nama : "Admin"
+            });
+
+            opsInBatch++;
+            totalDiperbarui++;
+
+            if (opsInBatch >= 400) {
+              await batch.commit();
+              batch = srv.instance.batch();
+              opsInBatch = 0;
+            }
+
+            var unikKey = normNisnStr(data.nisn) + "|" + targetMapelNorm;
+            if (!sudahMasukSpreadsheet[unikKey]) {
+              sudahMasukSpreadsheet[unikKey] = true;
+              payloadUntukSpreadsheet.push(Object.assign({}, data, {
+                _docId: doc.id,
+                nilaiAkhir: nilaiBaru,
+                nilai: nilaiBaru,
+                serverAsal: "regrade_dashboard",
+                source: "regrade_kunci_baru"
+              }));
+            }
+          }
+
+          if (opsInBatch > 0) {
+            await batch.commit();
+          }
+        }
+
+        if (payloadUntukSpreadsheet.length > 0 && typeof kirimBatchRekapKeSpreadsheetV2_ === "function") {
+          await kirimBatchRekapKeSpreadsheetV2_(payloadUntukSpreadsheet, {
+            batchSize: 150,
+            source: "regrade_kunci_baru"
+          });
+        }
+
+        await catatAktivitasAdmin(
+          "Hitung ulang nilai mapel " + mapelTarget + " (" + totalDiperbarui + " dokumen diperbarui)"
+        );
+        memCache.hasil = null;
+
+        var pesanHasil =
+          "Hitung ulang selesai!\n" +
+          "• Dokumen diperbarui (Utama & Cadangan): " + totalDiperbarui + "\n" +
+          "• Siswa unik dikirim ke Spreadsheet V2: " + payloadUntukSpreadsheet.length +
+          (totalDilewatiTanpaRaw > 0
+            ? "\n• Dilewati (tidak memiliki jawabanRaw): " + totalDilewatiTanpaRaw
+            : "");
+
+        if (stEl) stEl.innerText = "Hitung ulang selesai (" + totalDiperbarui + " dokumen diperbarui).";
+        alert(pesanHasil);
+      } catch (err) {
+        if (stEl) stEl.innerText = "Gagal hitung ulang nilai: " + err.message;
+        alert("Gagal melakukan hitung ulang nilai: " + err.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
       }
     }
 
