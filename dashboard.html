@@ -564,7 +564,7 @@
   <script>
     var URL_WEB_APP_BACKUP = (typeof URL_SPREADSHEET_V2 !== "undefined" && URL_SPREADSHEET_V2)
       ? URL_SPREADSHEET_V2
-      : "https://script.google.com/macros/s/AKfycbwgUMjSaWjgK-ItnLeg96mhuEMfCvmKzveI4zejZS7jLhgTbm3uULOy1Nb1F9BFdoz9/exec";
+      : "https://script.google.com/macros/s/AKfycbzzmws2-6xJyL7l44M2Gu1syGHPAFtAK4LryP1h0LEpz3dckRkQLKo3YdbVXLlnnEENaA/exec";
 
     var currentUser = null;
     var editState = { mode: false, type: '', id1: '', id2: '' };
@@ -1767,9 +1767,9 @@
       var list = Array.isArray(items) ? items.filter(Boolean) : [];
       if (list.length === 0) return 0;
 
-      var endpoint = (typeof URL_SPREADSHEET_V2 !== "undefined" && URL_SPREADSHEET_V2)
-        ? URL_SPREADSHEET_V2
-        : URL_WEB_APP_BACKUP;
+      var endpoint = (typeof URL_WEB_APP_BACKUP !== "undefined" && URL_WEB_APP_BACKUP)
+        ? URL_WEB_APP_BACKUP
+        : ((typeof URL_SPREADSHEET_V2 !== "undefined" && URL_SPREADSHEET_V2) ? URL_SPREADSHEET_V2 : "");
       if (!endpoint || endpoint.indexOf("https://") !== 0) return 0;
 
       var opts = options || {};
