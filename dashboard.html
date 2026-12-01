@@ -562,9 +562,8 @@
   </div>
 
   <script>
-    var URL_WEB_APP_BACKUP = (typeof URL_SPREADSHEET_V2 !== "undefined" && URL_SPREADSHEET_V2)
-      ? URL_SPREADSHEET_V2
-      : "https://script.google.com/macros/s/AKfycbzzmws2-6xJyL7l44M2Gu1syGHPAFtAK4LryP1h0LEpz3dckRkQLKo3YdbVXLlnnEENaA/exec";
+    var URL_WEB_APP_BACKUP = "https://script.google.com/macros/s/AKfycbzzmws2-6xJyL7l44M2Gu1syGHPAFtAK4LryP1h0LEpz3dckRkQLKo3YdbVXLlnnEENaA/exec";
+    try { window.URL_SPREADSHEET_V2 = URL_WEB_APP_BACKUP; } catch (eUrlOverride) {}
 
     var currentUser = null;
     var editState = { mode: false, type: '', id1: '', id2: '' };
@@ -2017,9 +2016,7 @@
           return;
         }
 
-        var endpoint = (typeof URL_SPREADSHEET_V2 !== "undefined" && URL_SPREADSHEET_V2)
-          ? URL_SPREADSHEET_V2
-          : URL_WEB_APP_BACKUP;
+        var endpoint = URL_WEB_APP_BACKUP || ((typeof URL_SPREADSHEET_V2 !== "undefined" && URL_SPREADSHEET_V2) ? URL_SPREADSHEET_V2 : "");
 
         if (!endpoint || endpoint.indexOf("https://") !== 0) {
           alert("URL Web App Spreadsheet V2 belum dikonfigurasi.");
